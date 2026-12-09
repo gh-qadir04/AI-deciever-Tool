@@ -1,0 +1,24 @@
+# Dependencies & build artifacts
+node_modules/
+.next/
+out/
+dist/
+build/
+.turbo/
+
+# Python & ML weights/caches
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+env/
+.pytest_cache/
+models/
+
+# Environment & OS files
+.env
+.env.*
+!.env.example
+.DS_Store
+Thumbs.db

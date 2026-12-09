@@ -1,0 +1,410 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Forensic Image Cleaner — Client-Side Batch Suite</title>
+  <!-- JSZip for client-side batch ZIP packaging -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+  <style>
+    :root {
+      --bg: #0b0f19;
+      --card: #131a2a;
+      --border: #23304a;
+      --accent: #3b82f6;
+      --accent-hover: #2563eb;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+      --success: #10b981;
+      --warn: #f59e0b;
+    }
+    * { box-sizing: border-box; }
+    body {
+      font-family: system-ui, -apple-system, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      max-width: 1050px;
+      margin: 2rem auto;
+      padding: 0 1.25rem;
+      line-height: 1.5;
+    }
+    h1 { font-size: 1.6rem; margin-bottom: 0.25rem; }
+    .subtitle { color: var(--muted); font-size: 0.92rem; margin-bottom: 1.5rem; }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 1.5rem;
+      margin-bottom: 1.5rem;
+    }
+    .dropzone {
+      border: 2px dashed var(--border);
+      border-radius: 10px;
+      padding: 2rem;
+      text-align: center;
+      cursor: pointer;
+      transition: border-color 0.2s, background 0.2s;
+    }
+    .dropzone:hover, .dropzone.dragover {
+      border-color: var(--accent);
+      background: rgba(59, 130, 246, 0.06);
+    }
+    .controls {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 1.25rem;
+      margin-top: 1.25rem;
+    }
+    label { display: block; font-size: 0.85rem; font-weight: 600; margin-bottom: 0.35rem; color: var(--muted); }
+    input[type="range"], select {
+      width: 100%;
+      padding: 0.5rem;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--text);
+    }
+    .btn-row { display: flex; gap: 0.75rem; margin-top: 1.5rem; flex-wrap: wrap; }
+    button {
+      background: var(--accent);
+      color: #fff;
+      border: none;
+      padding: 0.7rem 1.3rem;
+      border-radius: 8px;
+      font-weight: 600;
+      cursor: pointer;
+      font-size: 0.92rem;
+    }
+    button:hover:not(:disabled) { background: var(--accent-hover); }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    button.secondary { background: #1e293b; border: 1px solid var(--border); }
+    button.success { background: var(--success); color: #052e16; }
+
+    table { width: 100%; border-collapse: collapse; margin-top: 1rem; font-size: 0.88rem; }
+    th, td { text-align: left; padding: 0.75rem; border-bottom: 1px solid var(--border); vertical-align: top; }
+    th { color: var(--muted); font-weight: 600; }
+    .badge {
+      display: inline-block;
+      padding: 0.15rem 0.5rem;
+      border-radius: 4px;
+      font-size: 0.75rem;
+      font-weight: 600;
+      margin: 2px 2px 2px 0;
+    }
+    .badge-warn { background: rgba(245, 158, 11, 0.18); color: #fbbf24; }
+    .badge-ok { background: rgba(16, 185, 129, 0.18); color: #34d399; }
+    .thumb { width: 54px; height: 54px; object-fit: cover; border-radius: 6px; border: 1px solid var(--border); }
+  </style>
+</head>
+<body>
+
+  <h1>Forensic Image Cleaner & Batch Provenance Stripper</h1>
+  <div class="subtitle">100% Client-Side Processing — Images never leave your browser. Strips EXIF/XMP/C2PA headers, applies calibrated pixel perturbation, measures PSNR, and exports a ZIP.</div>
+
+  <div class="card">
+    <div class="dropzone" id="dropzone" onclick="document.getElementById('fileInput').click()">
+      <strong>Click to select images</strong> or drag & drop multiple files here (PNG, JPG, WebP)
+      <input type="file" id="fileInput" accept="image/*" multiple style="display:none" />
+      <div id="fileCount" style="margin-top:0.5rem; color:var(--accent); font-size:0.88rem;"></div>
+    </div>
+
+    <div class="controls">
+      <div>
+        <label>Perturbation Strength: <span id="strengthVal" style="color:var(--text)">0.35</span></label>
+        <input type="range" id="strength" min="0" max="1" step="0.05" value="0.35"
+               oninput="document.getElementById('strengthVal').textContent = this.value" />
+      </div>
+      <div>
+        <label>Output Format</label>
+        <select id="format">
+          <option value="image/jpeg">JPEG (.jpg)</option>
+          <option value="image/webp">WebP (.webp)</option>
+          <option value="image/png">PNG (.png)</option>
+        </select>
+      </div>
+      <div>
+        <label>Compression Quality: <span id="qualityVal" style="color:var(--text)">92</span>%</label>
+        <input type="range" id="quality" min="70" max="100" step="1" value="92"
+               oninput="document.getElementById('qualityVal').textContent = this.value" />
+      </div>
+    </div>
+
+    <div class="btn-row">
+      <button id="processBtn" disabled>Inspect & Clean Batch</button>
+      <button id="zipBtn" class="success" disabled>Download All as ZIP</button>
+      <button id="clearBtn" class="secondary" disabled>Clear Queue</button>
+    </div>
+  </div>
+
+  <div class="card" id="resultsCard" style="display:none;">
+    <h3 style="margin-top:0;">Batch Audit & Fidelity Report</h3>
+    <div style="overflow-x:auto;">
+      <table>
+        <thead>
+          <tr>
+            <th>Preview</th>
+            <th>File</th>
+            <th>Pre-Clean Provenance / Tags</th>
+            <th>Post-Clean Audit</th>
+            <th>PSNR / HF Drift</th>
+            <th>Action</th>
+          </tr>
+        </thead>
+        <tbody id="resultsBody"></tbody>
+      </table>
+    </div>
+  </div>
+
+<script>
+  let selectedFiles = [];
+  let cleanedOutputs = [];
+
+  const fileInput = document.getElementById("fileInput");
+  const dropzone = document.getElementById("dropzone");
+  const processBtn = document.getElementById("processBtn");
+  const zipBtn = document.getElementById("zipBtn");
+  const clearBtn = document.getElementById("clearBtn");
+
+  fileInput.addEventListener("change", (e) => handleFiles(e.target.files));
+  dropzone.addEventListener("dragover", (e) => { e.preventDefault(); dropzone.classList.add("dragover"); });
+  dropzone.addEventListener("dragleave", () => dropzone.classList.remove("dragover"));
+  dropzone.addEventListener("drop", (e) => {
+    e.preventDefault();
+    dropzone.classList.remove("dragover");
+    handleFiles(e.dataTransfer.files);
+  });
+
+  function handleFiles(fileList) {
+    selectedFiles = Array.from(fileList).filter(f => f.type.startsWith("image/"));
+    document.getElementById("fileCount").textContent = selectedFiles.length
+      ? `${selectedFiles.length} image(s) queued`
+      : "";
+    processBtn.disabled = selectedFiles.length === 0;
+    clearBtn.disabled = selectedFiles.length === 0;
+  }
+
+  clearBtn.addEventListener("click", () => {
+    selectedFiles = [];
+    cleanedOutputs = [];
+    fileInput.value = "";
+    document.getElementById("fileCount").textContent = "";
+    document.getElementById("resultsBody").innerHTML = "";
+    document.getElementById("resultsCard").style.display = "none";
+    processBtn.disabled = true;
+    zipBtn.disabled = true;
+    clearBtn.disabled = true;
+  });
+
+  // Binary signature scanner for C2PA, JUMBF, XMP, EXIF, and AI generator markers
+  async function auditBytes(arrayBuffer) {
+    const bytes = new Uint8Array(arrayBuffer);
+    const decoder = new TextDecoder("latin1");
+    // Scan first 256KB + last 64KB where metadata blocks live
+    const head = decoder.decode(bytes.slice(0, 262144));
+    const tail = bytes.length > 262144 ? decoder.decode(bytes.slice(-65536)) : "";
+    const corpus = head + tail;
+
+    const signatures = [
+      { key: "c2pa", label: "C2PA Manifest" },
+      { key: "jumb", label: "JUMBF Box" },
+      { key: "http://ns.adobe.com/xap/1.0/", label: "Adobe XMP" },
+      { key: "Exif\0\0", label: "EXIF Header" },
+      { key: "Made with Google AI", label: "Google AI Tag" },
+      { key: "parameters\0", label: "SD/ComfyUI Params" },
+      { key: "ICC_PROFILE", label: "ICC Profile" }
+    ];
+
+    return signatures.filter(s => corpus.includes(s.key)).map(s => s.label);
+  }
+
+  // Measures high-frequency Laplacian energy (proxy for synthetic grid regularity)
+  function highFreqEnergy(imageData) {
+    const { data, width, height } = imageData;
+    let energy = 0;
+    let count = 0;
+    for (let y = 1; y < height - 1; y += 2) {
+      for (let x = 1; x < width - 1; x += 2) {
+        const idx = (y * width + x) * 4;
+        const c = data[idx];
+        const l = data[idx - 4];
+        const r = data[idx + 4];
+        const u = data[idx - width * 4];
+        const d = data[idx + width * 4];
+        const lap = Math.abs(4 * c - l - r - u - d);
+        energy += lap;
+        count++;
+      }
+    }
+    return count ? energy / count : 0;
+  }
+
+  // Computes Peak Signal-to-Noise Ratio (dB) between original and cleaned pixel buffers
+  function computePSNR(origData, cleanData) {
+    let mse = 0;
+    const len = origData.length;
+    for (let i = 0; i < len; i += 4) {
+      for (let c = 0; c < 3; c++) {
+        const diff = origData[i + c] - cleanData[i + c];
+        mse += diff * diff;
+      }
+    }
+    mse /= (len / 4) * 3;
+    if (mse === 0) return Infinity;
+    return 10 * Math.log10((255 * 255) / mse);
+  }
+
+  // Gaussian random generator (Box-Muller)
+  function gaussianRandom(sigma) {
+    let u = 0, v = 0;
+    while (u === 0) u = Math.random();
+    while (v === 0) v = Math.random();
+    return sigma * Math.sqrt(-2.0 * Math.log(u)) * Math.cos(2.0 * Math.PI * v);
+  }
+
+  async function cleanSingleFile(file, strength, mimeType, quality) {
+    const origBuffer = await file.arrayBuffer();
+    const beforeFlags = await auditBytes(origBuffer);
+
+    const imgBitmap = await createImageBitmap(file);
+    const w = imgBitmap.width;
+    const h = imgBitmap.height;
+
+    // 1. Capture original pixels for PSNR & HF baseline
+    const baseCanvas = document.createElement("canvas");
+    baseCanvas.width = w;
+    baseCanvas.height = h;
+    const baseCtx = baseCanvas.getContext("2d");
+    baseCtx.drawImage(imgBitmap, 0, 0);
+    const origImgData = baseCtx.getImageData(0, 0, w, h);
+    const beforeHF = highFreqEnergy(origImgData);
+
+    // 2. Micro-resampling step (breaks spatial grid alignment)
+    const workCanvas = document.createElement("canvas");
+    workCanvas.width = w;
+    workCanvas.height = h;
+    const workCtx = workCanvas.getContext("2d");
+
+    if (strength > 0) {
+      const scale = 1.0 - (0.015 * strength);
+      const sw = Math.max(16, Math.round(w * scale));
+      const sh = Math.max(16, Math.round(h * scale));
+
+      const tempCanvas = document.createElement("canvas");
+      tempCanvas.width = sw;
+      tempCanvas.height = sh;
+      const tempCtx = tempCanvas.getContext("2d");
+      tempCtx.imageSmoothingEnabled = true;
+      tempCtx.imageSmoothingQuality = "high";
+      tempCtx.drawImage(imgBitmap, 0, 0, sw, sh);
+
+      workCtx.imageSmoothingEnabled = true;
+      workCtx.imageSmoothingQuality = "high";
+      workCtx.drawImage(tempCanvas, 0, 0, w, h);
+
+      // 3. Sensor noise + subtle gamma perturbation
+      const imgData = workCtx.getImageData(0, 0, w, h);
+      const px = imgData.data;
+      const sigma = 1.8 * strength;
+      const gamma = 1.0 + (0.015 * strength);
+
+      for (let i = 0; i < px.length; i += 4) {
+        for (let c = 0; c < 3; c++) {
+          let val = px[i + c] + gaussianRandom(sigma);
+          val = 255 * Math.pow(Math.min(1, Math.max(0, val / 255)), gamma);
+          px[i + c] = Math.min(255, Math.max(0, Math.round(val)));
+        }
+      }
+      workCtx.putImageData(imgData, 0, 0);
+    } else {
+      workCtx.drawImage(imgBitmap, 0, 0);
+    }
+
+    // 4. Re-encode cleanly via Canvas toBlob (strips all container metadata)
+    const cleanBlob = await new Promise(resolve => workCanvas.toBlob(resolve, mimeType, quality));
+    const cleanBuffer = await cleanBlob.arrayBuffer();
+    const afterFlags = await auditBytes(cleanBuffer);
+
+    // 5. Decode cleaned blob to measure true post-compression PSNR & HF shift
+    const cleanBitmap = await createImageBitmap(cleanBlob);
+    const verifyCanvas = document.createElement("canvas");
+    verifyCanvas.width = w;
+    verifyCanvas.height = h;
+    const verifyCtx = verifyCanvas.getContext("2d");
+    verifyCtx.drawImage(cleanBitmap, 0, 0);
+    const cleanImgData = verifyCtx.getImageData(0, 0, w, h);
+
+    const psnrDb = computePSNR(origImgData.data, cleanImgData.data);
+    const afterHF = highFreqEnergy(cleanImgData);
+    const hfShiftPct = beforeHF > 0 ? (((afterHF - beforeHF) / beforeHF) * 100).toFixed(1) : "0.0";
+
+    const ext = mimeType.split("/")[1] === "jpeg" ? "jpg" : mimeType.split("/")[1];
+    const cleanName = file.name.replace(/\.[^/.]+$/, "") + `_cleaned.${ext}`;
+
+    return {
+      cleanName,
+      blob: cleanBlob,
+      url: URL.createObjectURL(cleanBlob),
+      beforeFlags,
+      afterFlags,
+      psnr: Number.isFinite(psnrDb) ? `${psnrDb.toFixed(2)} dB` : "Lossless",
+      hfShift: `${hfShiftPct}%`,
+      sizeKb: (cleanBlob.size / 1024).toFixed(1)
+    };
+  }
+
+  processBtn.addEventListener("click", async () => {
+    processBtn.disabled = true;
+    processBtn.textContent = "Processing...";
+    cleanedOutputs = [];
+
+    const strength = parseFloat(document.getElementById("strength").value);
+    const mimeType = document.getElementById("format").value;
+    const quality = parseInt(document.getElementById("quality").value, 10) / 100;
+
+    const tbody = document.getElementById("resultsBody");
+    tbody.innerHTML = "";
+    document.getElementById("resultsCard").style.display = "block";
+
+    for (const file of selectedFiles) {
+      const res = await cleanSingleFile(file, strength, mimeType, quality);
+      cleanedOutputs.push(res);
+
+      const beforeHtml = res.beforeFlags.length
+        ? res.beforeFlags.map(f => `<span class="badge badge-warn">${f}</span>`).join("")
+        : `<span class="badge badge-ok">No embedded tags</span>`;
+
+      const afterHtml = res.afterFlags.length
+        ? res.afterFlags.map(f => `<span class="badge badge-warn">${f}</span>`).join("")
+        : `<span class="badge badge-ok">0 Provenance Tags</span>`;
+
+      const tr = document.createElement("tr");
+      tr.innerHTML = `
+        <td><img src="${res.url}" class="thumb" /></td>
+        <td><strong>${res.cleanName}</strong><br><span style="color:var(--muted);font-size:0.8rem">${res.sizeKb} KB</span></td>
+        <td>${beforeHtml}</td>
+        <td>${afterHtml}</td>
+        <td>PSNR: <strong>${res.psnr}</strong><br><span style="color:var(--muted);font-size:0.8rem">HF Shift: ${res.hfShift}</span></td>
+        <td><a href="${res.url}" download="${res.cleanName}"><button type="button" class="secondary" style="padding:0.4rem 0.8rem;font-size:0.8rem;">Download</button></a></td>
+      `;
+      tbody.appendChild(tr);
+    }
+
+    processBtn.disabled = false;
+    processBtn.textContent = "Inspect & Clean Batch";
+    zipBtn.disabled = cleanedOutputs.length === 0;
+  });
+
+  zipBtn.addEventListener("click", async () => {
+    const zip = new JSZip();
+    for (const item of cleanedOutputs) {
+      zip.file(item.cleanName, item.blob);
+    }
+    const zipBlob = await zip.generateAsync({ type: "blob" });
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(zipBlob);
+    link.download = `cleaned_batch_${Date.now()}.zip`;
+    link.click();
+  });
+</script>
+</body>
+</html>
