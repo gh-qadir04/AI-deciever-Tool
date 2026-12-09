@@ -9,7 +9,6 @@ type ApiStatus = "unknown" | "online" | "offline";
 type CompareViewMode = "side_by_side" | "split_slider";
 
 interface PresetConfig {
-  id: PresetId;
   label: string;
   description: string;
   strength: number;
@@ -19,7 +18,6 @@ interface PresetConfig {
 
 const PRESETS: Record<Exclude<PresetId, "custom">, PresetConfig> = {
   metadata_only: {
-    id: "metadata_only",
     label: "Metadata Only",
     description: "Strips provenance/EXIF/XMP headers with zero pixel perturbation.",
     strength: 0,
@@ -27,7 +25,6 @@ const PRESETS: Record<Exclude<PresetId, "custom">, PresetConfig> = {
     mimeType: "image/jpeg",
   },
   light_web: {
-    id: "light_web",
     label: "Light Web Publish",
     description: "Metadata purge + subtle resampling & noise for clean web output.",
     strength: 0.25,
@@ -35,7 +32,6 @@ const PRESETS: Record<Exclude<PresetId, "custom">, PresetConfig> = {
     mimeType: "image/jpeg",
   },
   high_freq_scrub: {
-    id: "high_freq_scrub",
     label: "High Frequency Scrub",
     description: "Stronger micro-resampling & noise to disrupt high-frequency patterns.",
     strength: 0.65,
@@ -726,9 +722,9 @@ export default function ForensicCleaner() {
               const active = preset === key;
               return (
                 <button
-                  key={p.id}
+                  key={key}
                   type="button"
-                  onClick={() => applyPreset(p.id)}
+                  onClick={() => applyPreset(key)}
                   className={`rounded-lg border p-3 text-left transition ${
                     active
                       ? "border-blue-500 bg-blue-950/40"

@@ -4,3 +4,7 @@ python-multipart>=0.0.9
 pillow>=10.0.0
 numpy>=1.26.0
 scikit-image>=0.22.0
+opencv-python-headless
+torch
+torchvision
+transformers
