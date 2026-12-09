@@ -349,6 +349,7 @@ export default function ForensicCleaner() {
   const splitBoxRef = useRef<HTMLDivElement | null>(null);
 
   const [engine, setEngine] = useState<EngineMode>("browser");
+  const [localApiEnabled, setLocalApiEnabled] = useState(false);
   const [apiStatus, setApiStatus] = useState<ApiStatus>("unknown");
   const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
   const [outputs, setOutputs] = useState<CleanedItem[]>([]);
@@ -376,6 +377,10 @@ export default function ForensicCleaner() {
   };
 
   useEffect(() => {
+    setLocalApiEnabled(["localhost", "127.0.0.1"].includes(window.location.hostname));
+  }, []);
+
+  useEffect(() => {
     if (engine === "python") {
       checkBackendHealth();
     }
@@ -401,7 +406,7 @@ export default function ForensicCleaner() {
   const handleFiles = (files: FileList | null) => {
     if (!files) return;
     const media = Array.from(files).filter(
-      (f) => f.type.startsWith("image/") || f.type.startsWith("video/")
+      (file) => file.type.startsWith("image/") || (localApiEnabled && file.type.startsWith("video/"))
     );
     setSelectedFiles(media);
     setErrorMsg(null);
@@ -420,7 +425,7 @@ export default function ForensicCleaner() {
 
     if (videoFiles.length > 0 && engine !== "python") {
       setErrorMsg(
-        "Video frame AI detection requires Python API (:8000). Switch to Python API (:8000) to score video files."
+        "Switch to the local Python API to score video files."
       );
       setIsProcessing(false);
       return;
@@ -629,7 +634,7 @@ export default function ForensicCleaner() {
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 sm:gap-2.5">
+        {localApiEnabled ? <div className="flex flex-wrap items-center gap-2 sm:gap-2.5">
           <button
             type="button"
             onClick={checkBackendHealth}
@@ -674,7 +679,9 @@ export default function ForensicCleaner() {
               Python API (:8000)
             </button>
           </div>
-        </div>
+        </div> : (
+          <p className="text-xs text-slate-400">Browser mode · Images only. Video requires the local Python API.</p>
+        )}
       </div>
 
       {errorMsg && (
@@ -695,17 +702,19 @@ export default function ForensicCleaner() {
           className="cursor-pointer rounded-lg border-2 border-dashed border-slate-700 px-4 py-6 text-center transition hover:border-blue-500 sm:p-7"
         >
           <p className="text-sm font-medium sm:text-base">
-            Tap to select images or videos, or drag and drop files
+            {localApiEnabled ? "Tap to select images or videos, or drag and drop files" : "Tap to select images, or drag and drop files"}
           </p>
           <p className="mt-1 text-xs text-slate-400">
             {selectedFiles.length
               ? `${imageCount} image(s), ${videoCount} video(s) selected`
-              : "Supports PNG, JPG, WebP images and MP4/MOV/WebM videos (video via Python API)"}
+              : localApiEnabled
+                ? "Supports PNG, JPG, WebP images and MP4/MOV/WebM videos (video via Python API)"
+                : "Supports PNG, JPG and WebP images"}
           </p>
           <input
             ref={inputRef}
             type="file"
-            accept="image/*,video/*"
+            accept={localApiEnabled ? "image/*,video/*" : "image/*"}
             multiple
             className="hidden"
             onChange={(e) => handleFiles(e.target.files)}
