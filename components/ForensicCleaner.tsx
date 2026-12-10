@@ -70,12 +70,15 @@ interface VideoAuditItem {
   durationSec: number | null;
 }
 
-const API_BASE = "http://127.0.0.1:8000";
+const CONFIGURED_API_BASE = (process.env.NEXT_PUBLIC_API_BASE ?? "")
+  .trim()
+  .replace(/\/+$/, "");
+const API_BASE = CONFIGURED_API_BASE || "http://127.0.0.1:8000";
 
 async function auditBytes(arrayBuffer: ArrayBuffer): Promise<string[]> {
   const bytes = new Uint8Array(arrayBuffer);
   const decoder = new TextDecoder("latin1");
-  const head = decoder.decode(bytes.slice(0, 262144));
+  const head = decoder.decode(bytes.slice(0, Math.min(bytes.length, 262144)));
   const tail = bytes.length > 262144 ? decoder.decode(bytes.slice(-65536)) : "";
   const corpus = head + tail;
 
@@ -377,7 +380,9 @@ export default function ForensicCleaner() {
   };
 
   useEffect(() => {
-    setLocalApiEnabled(["localhost", "127.0.0.1"].includes(window.location.hostname));
+    const isLocalHost = ["localhost", "127.0.0.1"].includes(window.location.hostname);
+    const hasConfiguredApi = Boolean(CONFIGURED_API_BASE);
+    setLocalApiEnabled(isLocalHost || hasConfiguredApi);
   }, []);
 
   useEffect(() => {
@@ -424,9 +429,7 @@ export default function ForensicCleaner() {
     const videoFiles = selectedFiles.filter((f) => f.type.startsWith("video/"));
 
     if (videoFiles.length > 0 && engine !== "python") {
-      setErrorMsg(
-        "Switch to the local Python API to score video files."
-      );
+      setErrorMsg("Switch to the Python API mode to score video files.");
       setIsProcessing(false);
       return;
     }
@@ -466,7 +469,7 @@ export default function ForensicCleaner() {
       }
       setErrorMsg(
         err instanceof Error
-          ? `${err.message} — verify uvicorn is running on ${API_BASE} and CORS is enabled.`
+          ? `${err.message} — verify the Python API is reachable at ${API_BASE} and CORS is enabled.`
           : "Processing failed."
       );
     } finally {
@@ -634,53 +637,57 @@ export default function ForensicCleaner() {
           </p>
         </div>
 
-        {localApiEnabled ? <div className="flex flex-wrap items-center gap-2 sm:gap-2.5">
-          <button
-            type="button"
-            onClick={checkBackendHealth}
-            title="Click to re-check Python API health"
-            className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition ${
-              apiStatus === "online"
-                ? "border-emerald-800 bg-emerald-950 text-emerald-300"
-                : apiStatus === "offline"
-                ? "border-rose-800 bg-rose-950 text-rose-300"
-                : "border-slate-700 bg-slate-800 text-slate-400"
-            }`}
-          >
-            <span
-              className={`h-2 w-2 rounded-full ${
+        {localApiEnabled ? (
+          <div className="flex flex-wrap items-center gap-2 sm:gap-2.5">
+            <button
+              type="button"
+              onClick={checkBackendHealth}
+              title="Click to re-check Python API health"
+              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition ${
                 apiStatus === "online"
-                  ? "bg-emerald-400"
+                  ? "border-emerald-800 bg-emerald-950 text-emerald-300"
                   : apiStatus === "offline"
-                  ? "bg-rose-400"
-                  : "bg-slate-500"
+                  ? "border-rose-800 bg-rose-950 text-rose-300"
+                  : "border-slate-700 bg-slate-800 text-slate-400"
               }`}
-            />
-            API: {apiStatus}
-          </button>
+            >
+              <span
+                className={`h-2 w-2 rounded-full ${
+                  apiStatus === "online"
+                    ? "bg-emerald-400"
+                    : apiStatus === "offline"
+                    ? "bg-rose-400"
+                    : "bg-slate-500"
+                }`}
+              />
+              API: {apiStatus}
+            </button>
 
-          <div className="flex flex-1 rounded-lg border border-slate-800 bg-slate-900 p-1 text-xs sm:flex-initial">
-            <button
-              type="button"
-              onClick={() => setEngine("browser")}
-              className={`flex-1 rounded-md px-3 py-1.5 font-semibold transition sm:flex-initial ${
-                engine === "browser" ? "bg-blue-600 text-white" : "text-slate-400 hover:text-slate-200"
-              }`}
-            >
-              Browser
-            </button>
-            <button
-              type="button"
-              onClick={() => setEngine("python")}
-              className={`flex-1 rounded-md px-3 py-1.5 font-semibold transition sm:flex-initial ${
-                engine === "python" ? "bg-blue-600 text-white" : "text-slate-400 hover:text-slate-200"
-              }`}
-            >
-              Python API (:8000)
-            </button>
+            <div className="flex flex-1 rounded-lg border border-slate-800 bg-slate-900 p-1 text-xs sm:flex-initial">
+              <button
+                type="button"
+                onClick={() => setEngine("browser")}
+                className={`flex-1 rounded-md px-3 py-1.5 font-semibold transition sm:flex-initial ${
+                  engine === "browser" ? "bg-blue-600 text-white" : "text-slate-400 hover:text-slate-200"
+                }`}
+              >
+                Browser
+              </button>
+              <button
+                type="button"
+                onClick={() => setEngine("python")}
+                className={`flex-1 rounded-md px-3 py-1.5 font-semibold transition sm:flex-initial ${
+                  engine === "python" ? "bg-blue-600 text-white" : "text-slate-400 hover:text-slate-200"
+                }`}
+              >
+                Python API
+              </button>
+            </div>
           </div>
-        </div> : (
-          <p className="text-xs text-slate-400">Browser mode · Images only. Video requires the local Python API.</p>
+        ) : (
+          <p className="text-xs text-slate-400">
+            Browser mode · Images only. Video requires the Python API.
+          </p>
         )}
       </div>
 
@@ -702,14 +709,16 @@ export default function ForensicCleaner() {
           className="cursor-pointer rounded-lg border-2 border-dashed border-slate-700 px-4 py-6 text-center transition hover:border-blue-500 sm:p-7"
         >
           <p className="text-sm font-medium sm:text-base">
-            {localApiEnabled ? "Tap to select images or videos, or drag and drop files" : "Tap to select images, or drag and drop files"}
+            {localApiEnabled
+              ? "Tap to select images or videos, or drag and drop files"
+              : "Tap to select images, or drag and drop files"}
           </p>
           <p className="mt-1 text-xs text-slate-400">
             {selectedFiles.length
               ? `${imageCount} image(s), ${videoCount} video(s) selected`
               : localApiEnabled
-                ? "Supports PNG, JPG, WebP images and MP4/MOV/WebM videos (video via Python API)"
-                : "Supports PNG, JPG and WebP images"}
+              ? "Supports PNG, JPG, WebP images and MP4/MOV/WebM videos (video via Python API)"
+              : "Supports PNG, JPG and WebP images"}
           </p>
           <input
             ref={inputRef}
@@ -813,6 +822,7 @@ export default function ForensicCleaner() {
               ? "Processing..."
               : `Inspect & Clean (${engine === "python" ? "Python API" : "Browser"})`}
           </button>
+
           <button
             type="button"
             disabled={!outputs.length}
@@ -821,6 +831,7 @@ export default function ForensicCleaner() {
           >
             Download All as ZIP
           </button>
+
           <div className="grid grid-cols-3 gap-2 sm:flex sm:gap-3">
             <button
               type="button"
@@ -850,12 +861,9 @@ export default function ForensicCleaner() {
         </div>
       </div>
 
-      {/* Image Audit Table */}
       {outputs.length > 0 && (
         <div className="overflow-x-auto rounded-xl border border-slate-800 bg-slate-900 p-4 sm:p-5">
-          <h2 className="mb-3 text-base font-semibold sm:text-lg">
-            Image Audit &amp; Fidelity Results
-          </h2>
+          <h2 className="mb-3 text-base font-semibold sm:text-lg">Image Audit &amp; Fidelity Results</h2>
           <table className="w-full min-w-[640px] border-collapse text-left text-sm">
             <thead>
               <tr className="border-b border-slate-800 text-xs text-slate-400">
@@ -867,59 +875,57 @@ export default function ForensicCleaner() {
                 <th className="py-2">Actions</th>
               </tr>
             </thead>
-            <tbody>
+            <tbody className="divide-y divide-slate-800">
               {outputs.map((item) => (
-                <tr key={item.cleanName} className="border-b border-slate-800/70">
-                  <td className="py-3 pr-3">
+                <tr key={item.cleanName}>
+                  <td className="py-2.5 pr-3">
                     <img
                       src={item.url}
                       alt={item.cleanName}
-                      onClick={() => {
-                        setZoomLevel(1);
-                        setActivePreview(item);
-                      }}
-                      className="h-12 w-12 cursor-pointer rounded border border-slate-700 object-cover hover:border-blue-500"
+                      className="h-12 w-12 rounded border border-slate-700 object-cover"
                     />
                   </td>
-                  <td className="max-w-[180px] py-3 pr-3">
-                    <div className="truncate font-medium" title={item.cleanName}>
-                      {item.cleanName}
+                  <td className="py-2.5 pr-3 font-medium">
+                    <div>{item.cleanName}</div>
+                    <div className="text-xs text-slate-400">
+                      {item.sizeKb} KB · {item.engine}
                     </div>
-                    <div className="text-xs text-slate-400">{item.sizeKb} KB</div>
                   </td>
-                  <td className="py-3 pr-3 text-xs">
+                  <td className="py-2.5 pr-3 text-xs text-slate-300">
                     {item.beforeFlags.length ? item.beforeFlags.join(", ") : "None detected"}
                   </td>
-                  <td className="py-3 pr-3 text-xs text-emerald-400">
-                    {item.afterFlags.length ? item.afterFlags.join(", ") : "0 Provenance Tags"}
+                  <td className="py-2.5 pr-3 text-xs text-emerald-300">
+                    {item.afterFlags.length ? item.afterFlags.join(", ") : "Clean"}
                   </td>
-                  <td className="py-3 pr-3 text-xs">
+                  <td className="py-2.5 pr-3 text-xs">
                     <div>{item.metricPrimary}</div>
                     <div className="text-slate-400">{item.metricSecondary}</div>
-                    {item.beforeScore !== null && item.afterScore !== null && (
+                    {(item.beforeScore !== null || item.afterScore !== null) && (
                       <div className="mt-0.5 text-amber-300">
-                        AI Score: {item.beforeScore} -&gt; {item.afterScore}
+                        AI: {item.beforeScore ?? "—"} → {item.afterScore ?? "—"}
                       </div>
                     )}
                   </td>
-                  <td className="py-3">
-                    <div className="flex items-center gap-2">
+                  <td className="py-2.5 text-xs">
+                    <div className="flex flex-wrap gap-2">
                       <button
                         type="button"
                         onClick={() => {
-                          setZoomLevel(1);
                           setActivePreview(item);
+                          setZoomLevel(1);
+                          setCompareMode("side_by_side");
+                          setSplitPercent(50);
                         }}
-                        className="rounded border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs font-medium hover:bg-slate-700"
+                        className="rounded border border-slate-700 bg-slate-800 px-2.5 py-1 hover:bg-slate-700"
                       >
                         Compare
                       </button>
                       <a
                         href={item.url}
                         download={item.cleanName}
-                        className="inline-block rounded bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-500"
+                        className="rounded bg-blue-600 px-2.5 py-1 font-semibold text-white hover:bg-blue-500"
                       >
-                        Save
+                        Download
                       </a>
                     </div>
                   </td>
@@ -930,43 +936,41 @@ export default function ForensicCleaner() {
         </div>
       )}
 
-      {/* Video Audit Table */}
       {videoOutputs.length > 0 && (
         <div className="overflow-x-auto rounded-xl border border-slate-800 bg-slate-900 p-4 sm:p-5">
-          <h2 className="mb-3 text-base font-semibold sm:text-lg">Video AI Detection Audit</h2>
-          <table className="w-full min-w-[540px] border-collapse text-left text-sm">
+          <h2 className="mb-3 text-base font-semibold sm:text-lg">Video AI Frame Detection Results</h2>
+          <table className="w-full min-w-[600px] border-collapse text-left text-sm">
             <thead>
               <tr className="border-b border-slate-800 text-xs text-slate-400">
-                <th className="py-2 pr-3">Video File</th>
+                <th className="py-2 pr-3">File</th>
                 <th className="py-2 pr-3">Mean AI Score</th>
-                <th className="py-2 pr-3">Peak Frame</th>
-                <th className="py-2 pr-3">Frames Sampled</th>
-                <th className="py-2">Classification</th>
+                <th className="py-2 pr-3">Max Frame Score</th>
+                <th className="py-2 pr-3">Label &amp; Method</th>
+                <th className="py-2">Frames / Duration</th>
               </tr>
             </thead>
-            <tbody>
+            <tbody className="divide-y divide-slate-800">
               {videoOutputs.map((vid) => (
-                <tr key={vid.fileName} className="border-b border-slate-800/70">
-                  <td className="max-w-[200px] py-3 pr-3">
-                    <div className="truncate font-medium" title={vid.fileName}>
-                      {vid.fileName}
-                    </div>
-                    <div className="text-xs text-slate-400">
-                      {vid.sizeKb} KB{vid.durationSec ? ` · ${vid.durationSec}s` : ""}
-                    </div>
+                <tr key={vid.fileName}>
+                  <td className="py-2.5 pr-3 font-medium">
+                    <div>{vid.fileName}</div>
+                    <div className="text-xs text-slate-400">{vid.sizeKb} KB</div>
                   </td>
-                  <td className="py-3 pr-3 text-xs font-semibold text-amber-300">
+                  <td className="py-2.5 pr-3 font-semibold text-amber-300">
                     {vid.aiLikelihood}
                   </td>
-                  <td className="py-3 pr-3 text-xs">{vid.maxFrameAiLikelihood}</td>
-                  <td className="py-3 pr-3 text-xs text-slate-300">
-                    {vid.framesSampled}
-                    {vid.totalFrames > 0 ? ` / ${vid.totalFrames}` : ""}
+                  <td className="py-2.5 pr-3 text-slate-200">{vid.maxFrameAiLikelihood}</td>
+                  <td className="py-2.5 pr-3 text-xs">
+                    <div>{vid.label}</div>
+                    <div className="text-slate-400">{vid.method}</div>
                   </td>
-                  <td className="py-3 text-xs">
-                    <span className="rounded bg-slate-800 px-2 py-1 text-slate-200">
-                      {vid.label}
-                    </span>
+                  <td className="py-2.5 text-xs text-slate-300">
+                    <div>
+                      {vid.framesSampled} / {vid.totalFrames} frames
+                    </div>
+                    <div className="text-slate-400">
+                      {vid.durationSec !== null ? `${vid.durationSec}s` : "—"}
+                    </div>
                   </td>
                 </tr>
               ))}
@@ -975,76 +979,46 @@ export default function ForensicCleaner() {
         </div>
       )}
 
-      {/* Before vs. After Comparison Viewer (Side-by-Side + Split Slider + 1x/2x Zoom) */}
       {activePreview && (
-        <div className="space-y-4 rounded-xl border border-slate-800 bg-slate-900 p-4 sm:p-5">
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <h3 className="truncate text-sm font-semibold sm:text-base" title={activePreview.cleanName}>
-              Before vs. After — {activePreview.cleanName}
+        <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-900 p-4 sm:p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-sm font-semibold sm:text-base">
+              Before / After Inspection — {activePreview.cleanName}
             </h3>
-
-            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+            <div className="flex flex-wrap items-center gap-2 text-xs">
               <button
                 type="button"
                 onClick={() => setCompareMode("side_by_side")}
-                className={`rounded border px-2.5 py-1 text-xs font-medium ${
+                className={`rounded border px-2.5 py-1 ${
                   compareMode === "side_by_side"
-                    ? "border-blue-500 bg-blue-950 text-blue-200"
-                    : "border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700"
+                    ? "border-blue-500 bg-blue-950/50 text-blue-200"
+                    : "border-slate-700 bg-slate-800 text-slate-300"
                 }`}
               >
-                Side-by-Side
+                Side by Side
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  setCompareMode("split_slider");
-                  setZoomLevel(1);
-                }}
-                className={`rounded border px-2.5 py-1 text-xs font-medium ${
+                onClick={() => setCompareMode("split_slider")}
+                className={`rounded border px-2.5 py-1 ${
                   compareMode === "split_slider"
-                    ? "border-blue-500 bg-blue-950 text-blue-200"
-                    : "border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700"
+                    ? "border-blue-500 bg-blue-950/50 text-blue-200"
+                    : "border-slate-700 bg-slate-800 text-slate-300"
                 }`}
               >
                 Split Slider
               </button>
-
-              {compareMode === "side_by_side" && (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => setZoomLevel(1)}
-                    className={`rounded border px-2.5 py-1 text-xs font-medium ${
-                      zoomLevel === 1
-                        ? "border-blue-500 bg-blue-950 text-blue-200"
-                        : "border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700"
-                    }`}
-                  >
-                    1x
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setZoomLevel(2)}
-                    className={`rounded border px-2.5 py-1 text-xs font-medium ${
-                      zoomLevel === 2
-                        ? "border-blue-500 bg-blue-950 text-blue-200"
-                        : "border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700"
-                    }`}
-                  >
-                    2x
-                  </button>
-                </>
-              )}
-
               <button
                 type="button"
-                onClick={() => {
-                  setZoomLevel(1);
-                  setCompareMode("side_by_side");
-                  setActivePreview(null);
-                }}
-                className="rounded border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs hover:bg-slate-700"
+                onClick={() => setZoomLevel((z) => (z === 1 ? 2 : 1))}
+                className="rounded border border-slate-700 bg-slate-800 px-2.5 py-1 hover:bg-slate-700"
+              >
+                Zoom: {zoomLevel}x
+              </button>
+              <button
+                type="button"
+                onClick={() => setActivePreview(null)}
+                className="rounded border border-slate-700 bg-slate-800 px-2.5 py-1 hover:bg-slate-700"
               >
                 Close
               </button>
@@ -1053,122 +1027,70 @@ export default function ForensicCleaner() {
 
           {compareMode === "side_by_side" ? (
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-              <div className="space-y-2">
-                <div className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-                  Original ({zoomLevel}x)
-                </div>
-                <div className="max-h-80 overflow-auto rounded-lg border border-slate-800 bg-slate-950 sm:max-h-96">
-                  <img
-                    src={activePreview.origUrl}
-                    alt="Original"
-                    style={
-                      zoomLevel === 2
-                        ? { width: "200%", maxWidth: "none" }
-                        : undefined
-                    }
-                    className={
-                      zoomLevel === 2
-                        ? "max-h-none object-contain"
-                        : "max-h-80 w-full object-contain sm:max-h-96"
-                    }
-                  />
-                </div>
+              <div className="overflow-auto rounded-lg border border-slate-800 bg-slate-950 p-2">
+                <div className="mb-1 text-xs font-medium text-slate-400">Original</div>
+                <img
+                  src={activePreview.origUrl}
+                  alt="Original"
+                  style={{ transform: `scale(${zoomLevel})`, transformOrigin: "top left" }}
+                  className="max-h-[420px] w-auto object-contain transition-transform"
+                />
               </div>
-              <div className="space-y-2">
-                <div className="text-xs font-semibold uppercase tracking-wider text-emerald-400">
-                  Cleaned ({activePreview.metricPrimary} · {activePreview.metricSecondary} · {zoomLevel}x)
-                </div>
-                <div className="max-h-80 overflow-auto rounded-lg border border-slate-800 bg-slate-950 sm:max-h-96">
-                  <img
-                    src={activePreview.url}
-                    alt={activePreview.cleanName}
-                    style={
-                      zoomLevel === 2
-                        ? { width: "200%", maxWidth: "none" }
-                        : undefined
-                    }
-                    className={
-                      zoomLevel === 2
-                        ? "max-h-none object-contain"
-                        : "max-h-80 w-full object-contain sm:max-h-96"
-                    }
-                  />
-                </div>
+              <div className="overflow-auto rounded-lg border border-slate-800 bg-slate-950 p-2">
+                <div className="mb-1 text-xs font-medium text-emerald-300">Cleaned</div>
+                <img
+                  src={activePreview.url}
+                  alt="Cleaned"
+                  style={{ transform: `scale(${zoomLevel})`, transformOrigin: "top left" }}
+                  className="max-h-[420px] w-auto object-contain transition-transform"
+                />
               </div>
             </div>
           ) : (
-            <div className="space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                <span className="font-semibold uppercase tracking-wider text-slate-400">
-                  Left: Original ({splitPercent}%)
-                </span>
-                <span className="font-semibold uppercase tracking-wider text-emerald-400">
-                  Right: Cleaned ({100 - splitPercent}%) · {activePreview.metricPrimary}
-                </span>
-              </div>
-
-              <div
-                ref={splitBoxRef}
-                onPointerDown={(e) => {
+            <div
+              ref={splitBoxRef}
+              onMouseDown={(e) => {
+                setIsDraggingSplit(true);
+                updateSplitFromClientX(e.clientX);
+              }}
+              onMouseMove={(e) => {
+                if (isDraggingSplit) updateSplitFromClientX(e.clientX);
+              }}
+              onMouseUp={() => setIsDraggingSplit(false)}
+              onMouseLeave={() => setIsDraggingSplit(false)}
+              onTouchStart={(e) => {
+                if (e.touches[0]) {
                   setIsDraggingSplit(true);
-                  e.currentTarget.setPointerCapture(e.pointerId);
-                  updateSplitFromClientX(e.clientX);
-                }}
-                onPointerMove={(e) => {
-                  if (isDraggingSplit) {
-                    updateSplitFromClientX(e.clientX);
-                  }
-                }}
-                onPointerUp={(e) => {
-                  setIsDraggingSplit(false);
-                  if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-                    e.currentTarget.releasePointerCapture(e.pointerId);
-                  }
-                }}
-                className="relative flex h-72 w-full cursor-ew-resize touch-none select-none items-center justify-center overflow-hidden rounded-lg border border-slate-800 bg-slate-950 sm:h-96"
-              >
-                {/* Cleaned base layer */}
-                <img
-                  src={activePreview.url}
-                  alt={activePreview.cleanName}
-                  draggable={false}
-                  className="h-full w-full object-contain"
-                />
-
-                {/* Original clipped overlay */}
-                <div
-                  style={{ clipPath: `inset(0 ${100 - splitPercent}% 0 0)` }}
-                  className="pointer-events-none absolute inset-0 flex items-center justify-center"
-                >
-                  <img
-                    src={activePreview.origUrl}
-                    alt="Original"
-                    draggable={false}
-                    className="h-full w-full object-contain"
-                  />
-                </div>
-
-                {/* Divider line & handle */}
-                <div
-                  style={{ left: `${splitPercent}%` }}
-                  className="pointer-events-none absolute inset-y-0 z-10 w-0.5 -translate-x-1/2 bg-blue-400 shadow"
-                >
-                  <div className="absolute top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full border border-blue-300 bg-slate-900 px-2 py-1 text-[10px] font-bold text-blue-200 shadow">
-                    &lt;|&gt;
-                  </div>
-                </div>
-              </div>
-
-              <input
-                type="range"
-                min={2}
-                max={98}
-                step={1}
-                value={splitPercent}
-                onChange={(e) => setSplitPercent(parseInt(e.target.value, 10))}
-                aria-label="Split comparison position"
-                className="h-2 w-full cursor-pointer"
+                  updateSplitFromClientX(e.touches[0].clientX);
+                }
+              }}
+              onTouchMove={(e) => {
+                if (e.touches[0]) updateSplitFromClientX(e.touches[0].clientX);
+              }}
+              onTouchEnd={() => setIsDraggingSplit(false)}
+              className="relative h-[360px] w-full cursor-ew-resize select-none overflow-hidden rounded-lg border border-slate-800 bg-slate-950"
+            >
+              <img
+                src={activePreview.url}
+                alt="Cleaned"
+                className="h-full w-full object-contain"
               />
+              <div
+                style={{ width: `${splitPercent}%` }}
+                className="absolute inset-y-0 left-0 overflow-hidden border-r-2 border-blue-400"
+              >
+                <img
+                  src={activePreview.origUrl}
+                  alt="Original"
+                  className="h-full max-w-none object-contain"
+                />
+              </div>
+              <div
+                style={{ left: `${splitPercent}%` }}
+                className="pointer-events-none absolute top-3 -translate-x-1/2 rounded bg-slate-900/90 px-2 py-0.5 text-xs text-slate-200"
+              >
+                {splitPercent}%
+              </div>
             </div>
           )}
         </div>
