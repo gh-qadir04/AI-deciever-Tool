@@ -2,6 +2,7 @@ import base64
 import io
 import os
 import tempfile
+import traceback
 from typing import Any
 
 import cv2
@@ -247,7 +248,6 @@ def _compute_metrics(orig_rgb: Image.Image, clean_rgb: Image.Image, out_bytes: b
             ssim_val = 1.0
         else:
             psnr_val = float(10.0 * np.log10((255.0 * 255.0) / mse))
-            # Fast global/block-free luminance + contrast + structure approximation without skimage
             mu_x = float(np.mean(a))
             mu_y = float(np.mean(b))
             var_x = float(np.var(a))
@@ -273,7 +273,7 @@ def _clean_image(
     quality: int,
 ) -> tuple[bytes, Image.Image, Image.Image, str]:
     with Image.open(io.BytesIO(image_bytes)) as raw_img:
-        orig_rgb = raw_img.convert("RGB")
+        orig_rgb = raw_img.convert("RGB").copy()
 
         w, h = orig_rgb.size
         clamped_strength = max(0.0, min(1.0, float(strength)))
@@ -312,7 +312,7 @@ def _clean_image(
 
                         out_bytes = buf.getvalue()
                         with Image.open(io.BytesIO(out_bytes)) as saved_img:
-                            clean_rgb = saved_img.convert("RGB")
+                            clean_rgb = saved_img.convert("RGB").copy()
 
                             return out_bytes, orig_rgb, clean_rgb, fmt
 
@@ -342,6 +342,7 @@ async def detect_image(file: UploadFile = File(...)) -> JSONResponse:
         result = _real_ai_score(content)
         return JSONResponse(content={"filename": file.filename, **result})
     except Exception as exc:
+        traceback.print_exc()
         return JSONResponse(status_code=400, content={"error": f"Unable to score image: {exc}"})
 
 
@@ -426,4 +427,5 @@ async def process_image(
             }
         )
     except Exception as exc:
+        traceback.print_exc()
         return JSONResponse(status_code=400, content={"error": f"Image processing failed: {exc}"})
