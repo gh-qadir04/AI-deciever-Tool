@@ -275,46 +275,46 @@ def _clean_image(
     with Image.open(io.BytesIO(image_bytes)) as raw_img:
         orig_rgb = raw_img.convert("RGB").copy()
 
-        w, h = orig_rgb.size
-        clamped_strength = max(0.0, min(1.0, float(strength)))
-        work = orig_rgb.copy()
+    w, h = orig_rgb.size
+    clamped_strength = max(0.0, min(1.0, float(strength)))
+    work = orig_rgb.copy()
 
-        if clamped_strength > 0.0:
-            scale = max(0.5, 1.0 - 0.015 * clamped_strength)
-            sw = max(16, int(round(w * scale)))
-            sh = max(16, int(round(h * scale)))
-            down = work.resize((sw, sh), Image.Resampling.BICUBIC)
-            work = down.resize((w, h), Image.Resampling.BICUBIC)
+    if clamped_strength > 0.0:
+        scale = max(0.5, 1.0 - 0.015 * clamped_strength)
+        sw = max(16, int(round(w * scale)))
+        sh = max(16, int(round(h * scale)))
+        down = work.resize((sw, sh), Image.Resampling.BICUBIC)
+        work = down.resize((w, h), Image.Resampling.BICUBIC)
 
-            arr = np.asarray(work, dtype=np.float32)
-            rng = np.random.default_rng()
-            sigma = 1.8 * clamped_strength
-            gamma = 1.0 + 0.015 * clamped_strength
-            noise = rng.normal(loc=0.0, scale=sigma, size=arr.shape).astype(np.float32)
-            perturbed = np.clip(arr + noise, 0.0, 255.0) / 255.0
-            perturbed = np.clip((perturbed ** gamma) * 255.0, 0.0, 255.0).astype(np.uint8)
-            work = Image.fromarray(perturbed, mode="RGB")
+        arr = np.asarray(work, dtype=np.float32)
+        rng = np.random.default_rng()
+        sigma = 1.8 * clamped_strength
+        gamma = 1.0 + 0.015 * clamped_strength
+        noise = rng.normal(loc=0.0, scale=sigma, size=arr.shape).astype(np.float32)
+        perturbed = np.clip(arr + noise, 0.0, 255.0) / 255.0
+        perturbed = np.clip((perturbed ** gamma) * 255.0, 0.0, 255.0).astype(np.uint8)
+        work = Image.fromarray(perturbed, mode="RGB")
 
-            fmt = (output_format or "JPEG").strip().upper()
-            if fmt == "JPG":
-                fmt = "JPEG"
-                if fmt not in {"JPEG", "WEBP", "PNG"}:
-                    fmt = "JPEG"
+    fmt = (output_format or "JPEG").strip().upper()
+    if fmt == "JPG":
+        fmt = "JPEG"
+    if fmt not in {"JPEG", "WEBP", "PNG"}:
+        fmt = "JPEG"
 
-                    q = max(1, min(100, int(quality)))
-                    buf = io.BytesIO()
-                    if fmt == "PNG":
-                        work.save(buf, format="PNG", optimize=True)
-                    elif fmt == "WEBP":
-                        work.save(buf, format="WEBP", quality=q, method=4)
-                    else:
-                        work.save(buf, format="JPEG", quality=q, optimize=True)
+    q = max(1, min(100, int(quality)))
+    buf = io.BytesIO()
+    if fmt == "PNG":
+        work.save(buf, format="PNG", optimize=True)
+    elif fmt == "WEBP":
+        work.save(buf, format="WEBP", quality=q, method=4)
+    else:
+        work.save(buf, format="JPEG", quality=q, optimize=True)
 
-                        out_bytes = buf.getvalue()
-                        with Image.open(io.BytesIO(out_bytes)) as saved_img:
-                            clean_rgb = saved_img.convert("RGB").copy()
+    out_bytes = buf.getvalue()
+    with Image.open(io.BytesIO(out_bytes)) as saved_img:
+        clean_rgb = saved_img.convert("RGB").copy()
 
-                            return out_bytes, orig_rgb, clean_rgb, fmt
+    return out_bytes, orig_rgb, clean_rgb, fmt
 
 
 @app.get("/", response_class=HTMLResponse)
