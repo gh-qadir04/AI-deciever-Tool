@@ -188,6 +188,7 @@ def _real_ai_score(image_bytes: bytes) -> dict[str, Any]:
                         "ai_likelihood": ai_score,
                         "label": "likely_synthetic" if ai_score >= 0.5 else "likely_authentic",
                         "method": f"hf_inference:{DETECTOR_MODEL_ID}",
+                        "inference_mode": "hf_inference",
                     }
     except Exception:
         pass
@@ -198,6 +199,7 @@ def _real_ai_score(image_bytes: bytes) -> dict[str, Any]:
         "hf_residual_mean": 0.0,
     }
     fallback["method"] = "fallback_frequency_heuristic_v1"
+    fallback["inference_mode"] = "free_local_heuristic"
     return fallback
 
 
