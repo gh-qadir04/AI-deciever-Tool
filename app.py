@@ -38,9 +38,13 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-DETECTOR_MODEL_ID = os.getenv("AI_DETECTOR_MODEL_ID", "Ateeqq/ai-vs-human-image-detector")
+DETECTOR_MODEL_ID = (
+    os.getenv("DETECTOR_MODEL_ID")
+    or os.getenv("AI_DETECTOR_MODEL_ID")
+    or "dima806/ai_vs_real_image_detection"
+).strip()
 HF_TOKEN = os.getenv("HF_TOKEN", "").strip()
-HF_API_URL = f"https://api-inference.huggingface.co/models/{DETECTOR_MODEL_ID}"
+HF_API_URL = f"https://router.huggingface.co/hf-inference/models/{DETECTOR_MODEL_ID}"
 
 HTML_UI = """<!doctype html>
 <html lang="en">
