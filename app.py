@@ -381,29 +381,29 @@ async def detect_video(
         scored = _real_ai_score(frame_bytes)
         if idx == 0:
             method = scored["method"]
-            frame_scores.append(
-                {
-                    "frame_index": idx,
-                    "ai_likelihood": scored["ai_likelihood"],
-                    "label": scored["label"],
-                }
-            )
+        frame_scores.append(
+            {
+                "frame_index": idx,
+                "ai_likelihood": scored["ai_likelihood"],
+                "label": scored["label"],
+            }
+        )
 
-            probs = [item["ai_likelihood"] for item in frame_scores]
-            mean_score = round(float(np.mean(probs)), 4)
-            max_score = round(float(np.max(probs)), 4)
+    probs = [item["ai_likelihood"] for item in frame_scores]
+    mean_score = round(float(np.mean(probs)), 4)
+    max_score = round(float(np.max(probs)), 4)
 
-            return JSONResponse(
-                content={
-                    "filename": file.filename,
-                    "ai_likelihood": mean_score,
-                    "max_frame_ai_likelihood": max_score,
-                    "label": "likely_synthetic" if mean_score >= 0.5 else "likely_authentic",
-                    "method": method,
-                    **meta,
-                    "frames": frame_scores,
-                }
-            )
+    return JSONResponse(
+        content={
+            "filename": file.filename,
+            "ai_likelihood": mean_score,
+            "max_frame_ai_likelihood": max_score,
+            "label": "likely_synthetic" if mean_score >= 0.5 else "likely_authentic",
+            "method": method,
+            **meta,
+            "frames": frame_scores,
+        }
+    )
 
 
 @app.post("/process")
