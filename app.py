@@ -205,47 +205,47 @@ def _sample_video_frames(video_bytes: bytes, max_frames: int = 8) -> tuple[list[
             tmp_path = tmp.name
             tmp.write(video_bytes)
 
-            cap = cv2.VideoCapture(tmp_path)
-            if not cap.isOpened():
-                return [], {"frames_sampled": 0, "error": "Unable to open video stream"}
+        cap = cv2.VideoCapture(tmp_path)
+        if not cap.isOpened():
+            return [], {"frames_sampled": 0, "error": "Unable to open video stream"}
 
-            total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
-            fps = float(cap.get(cv2.CAP_PROP_FPS) or 0.0)
-            duration_sec = round(total_frames / fps, 2) if total_frames > 0 and fps > 0 else None
+        total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
+        fps = float(cap.get(cv2.CAP_PROP_FPS) or 0.0)
+        duration_sec = round(total_frames / fps, 2) if total_frames > 0 and fps > 0 else None
 
+        if total_frames > 0:
+            sample_count = min(max_frames, total_frames)
+            indices = np.linspace(0, total_frames - 1, num=sample_count, dtype=int).tolist()
+        else:
+            indices = list(range(max_frames))
+
+        frames_jpg: list[bytes] = []
+        for index in indices:
             if total_frames > 0:
-                sample_count = min(max_frames, total_frames)
-                indices = np.linspace(0, total_frames - 1, num=sample_count, dtype=int).tolist()
-            else:
-                indices = list(range(max_frames))
+                cap.set(cv2.CAP_PROP_POS_FRAMES, int(index))
+            ok, frame = cap.read()
+            if not ok or frame is None:
+                if total_frames <= 0:
+                    break
+                continue
+            ok_enc, buf = cv2.imencode(".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), 90])
+            if ok_enc:
+                frames_jpg.append(buf.tobytes())
 
-                frames_jpg: list[bytes] = []
-                for index in indices:
-                    if total_frames > 0:
-                        cap.set(cv2.CAP_PROP_POS_FRAMES, int(index))
-                        ok, frame = cap.read()
-                        if not ok or frame is None:
-                            if total_frames <= 0:
-                                break
-                            continue
-                        ok_enc, buf = cv2.imencode(".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), 90])
-                        if ok_enc:
-                            frames_jpg.append(buf.tobytes())
-
-                            return frames_jpg, {
-                                "total_frames": total_frames,
-                                "fps": round(fps, 2) if fps > 0 else None,
-                                "duration_sec": duration_sec,
-                                "frames_sampled": len(frames_jpg),
-                            }
+        return frames_jpg, {
+            "total_frames": total_frames,
+            "fps": round(fps, 2) if fps > 0 else None,
+            "duration_sec": duration_sec,
+            "frames_sampled": len(frames_jpg),
+        }
     finally:
         if cap is not None:
             cap.release()
-            if tmp_path and os.path.exists(tmp_path):
-                try:
-                    os.remove(tmp_path)
-                except OSError:
-                    pass
+        if tmp_path and os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
 
 
 def _compute_metrics(orig_rgb: Image.Image, clean_rgb: Image.Image, out_bytes: bytes) -> dict[str, Any]:
