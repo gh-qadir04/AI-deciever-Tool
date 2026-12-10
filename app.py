@@ -5,77 +5,68 @@ import tempfile
 from typing import Any
 
 import cv2
+import httpx
 import numpy as np
 from fastapi import FastAPI, File, Form, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse
 from PIL import Image
 
-try:
-    import torch
-    from transformers import AutoImageProcessor, AutoModelForImageClassification
-
-    _HF_AVAILABLE = True
-except Exception:
-    torch = None  # type: ignore[assignment]
-    AutoImageProcessor = None  # type: ignore[assignment]
-    AutoModelForImageClassification = None  # type: ignore[assignment]
-    _HF_AVAILABLE = False
-
-try:
-    from skimage.metrics import peak_signal_noise_ratio as sk_psnr
-    from skimage.metrics import structural_similarity as sk_ssim
-
-    _SKIMAGE_AVAILABLE = True
-except Exception:
-    _SKIMAGE_AVAILABLE = False
-
 app = FastAPI(title="ai dectetct Backend")
+
+DEFAULT_ORIGINS = [
+    "https://airealconverter.netlify.app",
+    "https://ai-deciever-tool.vercel.app",
+    "http://localhost:3000",
+    "http://127.0.0.1:3000",
+    "http://localhost:8889",
+    "http://127.0.0.1:8889",
+]
+EXTRA_ORIGINS = [
+    origin.strip()
+    for origin in os.getenv("ALLOWED_ORIGINS", "").split(",")
+    if origin.strip()
+]
+ALLOWED_ORIGINS = list(dict.fromkeys(DEFAULT_ORIGINS + EXTRA_ORIGINS))
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://localhost:3000",
-        "http://127.0.0.1:3000",
-        "http://localhost:8889",
-        "http://127.0.0.1:8889",
-    ],
+    allow_origins=ALLOWED_ORIGINS,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
 DETECTOR_MODEL_ID = os.getenv("AI_DETECTOR_MODEL_ID", "Ateeqq/ai-vs-human-image-detector")
-_processor: Any = None
-_model: Any = None
-_device = "cuda" if (_HF_AVAILABLE and torch is not None and torch.cuda.is_available()) else "cpu"
+HF_TOKEN = os.getenv("HF_TOKEN", "").strip()
+HF_API_URL = f"https://api-inference.huggingface.co/models/{DETECTOR_MODEL_ID}"
 
 HTML_UI = """<!doctype html>
-    <html lang="en">
-    <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>ai dectetct Backend</title>
-    <style>
-    body { font-family: system-ui, -apple-system, sans-serif; background: #090d16; color: #e2e8f0; padding: 2rem; line-height: 1.5; }
-        .card { max-width: 720px; margin: 0 auto; background: #111827; border: 1px solid #1f2937; border-radius: 12px; padding: 1.5rem; }
-            code { background: #1e293b; padding: 0.15rem 0.4rem; border-radius: 4px; color: #93c5fd; }
-                </style>
-                </head>
-                <body>
-                <div class="card">
-                <h1>ai dectetct Backend</h1>
-                <p>FastAPI forensic image &amp; video analysis service running on port <code>8000</code>.</p>
-                <ul>
-                <li><code>GET /health</code> — health &amp; endpoint list</li>
-                <li><code>POST /detect</code> — image AI-generation score</li>
-                <li><code>POST /detect-video</code> — sampled video frame AI-generation score</li>
-                <li><code>POST /process</code> — metadata scrub, perturbation &amp; PSNR/SSIM audit</li>
-                </ul>
-                </div>
-                </body>
-                </html>
-                """
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>ai dectetct Backend</title>
+<style>
+body { font-family: system-ui, -apple-system, sans-serif; background: #090d16; color: #e2e8f0; padding: 2rem; line-height: 1.5; }
+    .card { max-width: 720px; margin: 0 auto; background: #111827; border: 1px solid #1f2937; border-radius: 12px; padding: 1.5rem; }
+        code { background: #1e293b; padding: 0.15rem 0.4rem; border-radius: 4px; color: #93c5fd; }
+            </style>
+            </head>
+            <body>
+            <div class="card">
+            <h1>ai dectetct Backend</h1>
+            <p>FastAPI forensic image &amp; video analysis service running on lightweight dependencies.</p>
+            <ul>
+            <li><code>GET /health</code> — health &amp; endpoint list</li>
+            <li><code>POST /detect</code> — image AI-generation score</li>
+            <li><code>POST /detect-video</code> — sampled video frame AI-generation score</li>
+            <li><code>POST /process</code> — metadata scrub, perturbation &amp; PSNR/SSIM audit</li>
+            </ul>
+            </div>
+            </body>
+            </html>
+            """
 
 PROVENANCE_SIGNATURES: list[tuple[bytes, str]] = [
     (b"c2pa", "C2PA Manifest"),
@@ -109,11 +100,11 @@ def _audit_image_bytes(image_bytes: bytes) -> dict[str, Any]:
             if exif:
                 for tag_id, val in exif.items():
                     exif_tags[str(tag_id)] = str(val)[:120]
-            if isinstance(img.info, dict):
-                for k, v in img.info.items():
-                    if k == "exif":
-                        continue
-                    text_chunks[str(k)] = str(v)[:160]
+                    if isinstance(img.info, dict):
+                        for k, v in img.info.items():
+                            if k == "exif":
+                                continue
+                            text_chunks[str(k)] = str(v)[:160]
     except Exception:
         pass
 
@@ -146,59 +137,50 @@ def _heuristic_ai_score(image_bytes: bytes) -> dict[str, Any]:
         else:
             hf_mean = 0.0
 
-    raw_score = max(0.05, min(0.95, round(1.0 - min(hf_mean / 45.0, 0.85), 3)))
-    return {
-        "ai_likelihood": raw_score,
-        "label": "likely_synthetic" if raw_score >= 0.5 else "likely_authentic_or_noisy",
-        "method": "frequency_roughness_heuristic_v1",
-        "hf_residual_mean": round(hf_mean, 3),
-    }
-
-
-def _load_detector() -> bool:
-    global _processor, _model
-    if not _HF_AVAILABLE:
-        return False
-    if _model is not None and _processor is not None:
-        return True
-    try:
-        _processor = AutoImageProcessor.from_pretrained(DETECTOR_MODEL_ID)
-        _model = AutoModelForImageClassification.from_pretrained(DETECTOR_MODEL_ID).to(_device)
-        _model.eval()
-        return True
-    except Exception:
-        return False
+            raw_score = max(0.05, min(0.95, round(1.0 - min(hf_mean / 45.0, 0.85), 3)))
+            return {
+                "ai_likelihood": raw_score,
+                "label": "likely_synthetic" if raw_score >= 0.5 else "likely_authentic_or_noisy",
+                "method": "frequency_roughness_heuristic_v1",
+                "hf_residual_mean": round(hf_mean, 3),
+            }
 
 
 def _real_ai_score(image_bytes: bytes) -> dict[str, Any]:
-    if not _load_detector():
+    headers: dict[str, str] = {"Content-Type": "application/octet-stream"}
+    if HF_TOKEN:
+        headers["Authorization"] = f"Bearer {HF_TOKEN}"
+
+        try:
+            resp = httpx.post(HF_API_URL, headers=headers, content=image_bytes, timeout=25.0)
+            if resp.status_code == 200:
+                preds = resp.json()
+                if isinstance(preds, list) and preds:
+                    candidates = preds[0] if isinstance(preds[0], list) else preds
+                    ai_prob: float | None = None
+                    for item in candidates:
+                        if not isinstance(item, dict):
+                            continue
+                        lbl = str(item.get("label", "")).lower()
+                        score_val = float(item.get("score", 0.0))
+                        if any(k in lbl for k in ("ai", "fake", "synthetic", "generated", "artificial")):
+                            ai_prob = score_val
+                            break
+                        if ai_prob is None and len(candidates) >= 2 and isinstance(candidates[1], dict):
+                            ai_prob = float(candidates[1].get("score", 0.0))
+                            if ai_prob is not None:
+                                ai_score = round(max(0.0, min(1.0, ai_prob)), 4)
+                                return {
+                                    "ai_likelihood": ai_score,
+                                    "label": "likely_synthetic" if ai_score >= 0.5 else "likely_authentic",
+                                    "method": f"hf_inference:{DETECTOR_MODEL_ID}",
+                                }
+        except Exception:
+            pass
+
         fallback = _heuristic_ai_score(image_bytes)
         fallback["method"] = "fallback_frequency_heuristic_v1"
         return fallback
-
-    with Image.open(io.BytesIO(image_bytes)) as raw_img:
-        img = raw_img.convert("RGB")
-
-        inputs = _processor(images=img, return_tensors="pt").to(_device)
-        with torch.no_grad():
-            outputs = _model(**inputs)
-            probs = torch.softmax(outputs.logits, dim=-1)[0]
-
-    id2label = getattr(_model.config, "id2label", None) or {}
-    ai_probs = []
-    for index, probability in enumerate(probs.tolist()):
-        label_name = str(id2label.get(index, "")).lower()
-        if any(tag in label_name for tag in ("ai", "fake", "synthetic", "generated")):
-            ai_probs.append(probability)
-
-    ai_prob = max(ai_probs) if ai_probs else (float(probs[-1].item()) if len(probs) >= 2 else 0.0)
-    ai_score = round(max(0.0, min(1.0, ai_prob)), 4)
-    return {
-        "ai_likelihood": ai_score,
-        "label": "likely_synthetic" if ai_score >= 0.5 else "likely_authentic",
-        "method": DETECTOR_MODEL_ID,
-        "device": _device,
-    }
 
 
 def _sample_video_frames(video_bytes: bytes, max_frames: int = 8) -> tuple[list[bytes], dict[str, Any]]:
@@ -209,47 +191,47 @@ def _sample_video_frames(video_bytes: bytes, max_frames: int = 8) -> tuple[list[
             tmp_path = tmp.name
             tmp.write(video_bytes)
 
-        cap = cv2.VideoCapture(tmp_path)
-        if not cap.isOpened():
-            return [], {"frames_sampled": 0, "error": "Unable to open video stream"}
+            cap = cv2.VideoCapture(tmp_path)
+            if not cap.isOpened():
+                return [], {"frames_sampled": 0, "error": "Unable to open video stream"}
 
-        total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
-        fps = float(cap.get(cv2.CAP_PROP_FPS) or 0.0)
-        duration_sec = round(total_frames / fps, 2) if total_frames > 0 and fps > 0 else None
+            total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
+            fps = float(cap.get(cv2.CAP_PROP_FPS) or 0.0)
+            duration_sec = round(total_frames / fps, 2) if total_frames > 0 and fps > 0 else None
 
-        if total_frames > 0:
-            sample_count = min(max_frames, total_frames)
-            indices = np.linspace(0, total_frames - 1, num=sample_count, dtype=int).tolist()
-        else:
-            indices = range(max_frames)
-
-        frames_jpg: list[bytes] = []
-        for index in indices:
             if total_frames > 0:
-                cap.set(cv2.CAP_PROP_POS_FRAMES, int(index))
-            ok, frame = cap.read()
-            if not ok or frame is None:
-                if total_frames <= 0:
-                    break
-                continue
-            ok_enc, buf = cv2.imencode(".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), 90])
-            if ok_enc:
-                frames_jpg.append(buf.tobytes())
+                sample_count = min(max_frames, total_frames)
+                indices = np.linspace(0, total_frames - 1, num=sample_count, dtype=int).tolist()
+            else:
+                indices = list(range(max_frames))
 
-        return frames_jpg, {
-            "total_frames": total_frames,
-            "fps": round(fps, 2) if fps > 0 else None,
-            "duration_sec": duration_sec,
-            "frames_sampled": len(frames_jpg),
-        }
+                frames_jpg: list[bytes] = []
+                for index in indices:
+                    if total_frames > 0:
+                        cap.set(cv2.CAP_PROP_POS_FRAMES, int(index))
+                        ok, frame = cap.read()
+                        if not ok or frame is None:
+                            if total_frames <= 0:
+                                break
+                            continue
+                        ok_enc, buf = cv2.imencode(".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), 90])
+                        if ok_enc:
+                            frames_jpg.append(buf.tobytes())
+
+                            return frames_jpg, {
+                                "total_frames": total_frames,
+                                "fps": round(fps, 2) if fps > 0 else None,
+                                "duration_sec": duration_sec,
+                                "frames_sampled": len(frames_jpg),
+                            }
     finally:
         if cap is not None:
             cap.release()
-        if tmp_path and os.path.exists(tmp_path):
-            try:
-                os.remove(tmp_path)
-            except OSError:
-                pass
+            if tmp_path and os.path.exists(tmp_path):
+                try:
+                    os.remove(tmp_path)
+                except OSError:
+                    pass
 
 
 def _compute_metrics(orig_rgb: Image.Image, clean_rgb: Image.Image, out_bytes: bytes) -> dict[str, Any]:
@@ -259,22 +241,29 @@ def _compute_metrics(orig_rgb: Image.Image, clean_rgb: Image.Image, out_bytes: b
         clean_resized = clean_rgb.convert("RGB").resize(orig_rgb.size, Image.Resampling.BILINEAR)
         b = np.asarray(clean_resized, dtype=np.float32)
 
-    min_side = min(a.shape[0], a.shape[1])
-    if _SKIMAGE_AVAILABLE and min_side >= 3:
-        psnr_val = 99.99 if np.array_equal(a, b) else float(sk_psnr(a, b, data_range=255.0))
-
-        win_size = min(7, min_side if min_side % 2 else min_side - 1)
-        ssim_val = float(sk_ssim(a, b, channel_axis=-1, data_range=255.0, win_size=win_size))
-    else:
         mse = float(np.mean((a - b) ** 2))
-        psnr_val = 99.99 if mse == 0.0 else float(10.0 * np.log10((255.0 * 255.0) / mse))
-        ssim_val = 1.0 if mse == 0.0 else max(0.0, min(1.0, 1.0 - (mse / (255.0 * 255.0)) * 25.0))
+        if mse == 0.0:
+            psnr_val = 99.99
+            ssim_val = 1.0
+        else:
+            psnr_val = float(10.0 * np.log10((255.0 * 255.0) / mse))
+            # Fast global/block-free luminance + contrast + structure approximation without skimage
+            mu_x = float(np.mean(a))
+            mu_y = float(np.mean(b))
+            var_x = float(np.var(a))
+            var_y = float(np.var(b))
+            cov_xy = float(np.mean((a - mu_x) * (b - mu_y)))
+            c1 = (0.01 * 255.0) ** 2
+            c2 = (0.03 * 255.0) ** 2
+            numerator = (2.0 * mu_x * mu_y + c1) * (2.0 * cov_xy + c2)
+            denominator = (mu_x**2 + mu_y**2 + c1) * (var_x + var_y + c2)
+            ssim_val = max(0.0, min(1.0, numerator / denominator)) if denominator > 0 else 0.0
 
-    return {
-        "psnr_db": round(psnr_val, 2) if np.isfinite(psnr_val) else 99.99,
-        "ssim": round(ssim_val, 4),
-        "output_size_kb": round(len(out_bytes) / 1024.0, 2),
-    }
+            return {
+                "psnr_db": round(psnr_val, 2) if np.isfinite(psnr_val) else 99.99,
+                "ssim": round(ssim_val, 4),
+                "output_size_kb": round(len(out_bytes) / 1024.0, 2),
+            }
 
 
 def _clean_image(
@@ -306,26 +295,26 @@ def _clean_image(
             perturbed = np.clip((perturbed ** gamma) * 255.0, 0.0, 255.0).astype(np.uint8)
             work = Image.fromarray(perturbed, mode="RGB")
 
-        fmt = (output_format or "JPEG").strip().upper()
-        if fmt == "JPG":
-            fmt = "JPEG"
-        if fmt not in {"JPEG", "WEBP", "PNG"}:
-            fmt = "JPEG"
+            fmt = (output_format or "JPEG").strip().upper()
+            if fmt == "JPG":
+                fmt = "JPEG"
+                if fmt not in {"JPEG", "WEBP", "PNG"}:
+                    fmt = "JPEG"
 
-        q = max(1, min(100, int(quality)))
-        buf = io.BytesIO()
-        if fmt == "PNG":
-            work.save(buf, format="PNG", optimize=True)
-        elif fmt == "WEBP":
-            work.save(buf, format="WEBP", quality=q, method=4)
-        else:
-            work.save(buf, format="JPEG", quality=q, optimize=True)
+                    q = max(1, min(100, int(quality)))
+                    buf = io.BytesIO()
+                    if fmt == "PNG":
+                        work.save(buf, format="PNG", optimize=True)
+                    elif fmt == "WEBP":
+                        work.save(buf, format="WEBP", quality=q, method=4)
+                    else:
+                        work.save(buf, format="JPEG", quality=q, optimize=True)
 
-        out_bytes = buf.getvalue()
-        with Image.open(io.BytesIO(out_bytes)) as saved_img:
-            clean_rgb = saved_img.convert("RGB")
+                        out_bytes = buf.getvalue()
+                        with Image.open(io.BytesIO(out_bytes)) as saved_img:
+                            clean_rgb = saved_img.convert("RGB")
 
-        return out_bytes, orig_rgb, clean_rgb, fmt
+                            return out_bytes, orig_rgb, clean_rgb, fmt
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -339,8 +328,7 @@ async def health_check() -> dict[str, Any]:
         "status": "ok",
         "service": "ai-dectect-backend",
         "detector_model": DETECTOR_MODEL_ID,
-        "hf_available": _HF_AVAILABLE,
-        "device": _device,
+        "hf_token_configured": bool(HF_TOKEN),
         "endpoints": ["/", "/health", "/detect", "/detect-video", "/process"],
     }
 
@@ -374,34 +362,34 @@ async def detect_video(
         )
 
     frame_scores: list[dict[str, Any]] = []
+    method = "fallback_frequency_heuristic_v1"
     for idx, frame_bytes in enumerate(frames_jpg):
         scored = _real_ai_score(frame_bytes)
         if idx == 0:
             method = scored["method"]
-        frame_scores.append(
-            {
-                "frame_index": idx,
-                "ai_likelihood": scored["ai_likelihood"],
-                "label": scored["label"],
-            }
-        )
+            frame_scores.append(
+                {
+                    "frame_index": idx,
+                    "ai_likelihood": scored["ai_likelihood"],
+                    "label": scored["label"],
+                }
+            )
 
-    probs = [item["ai_likelihood"] for item in frame_scores]
-    mean_score = round(float(np.mean(probs)), 4)
-    max_score = round(float(np.max(probs)), 4)
+            probs = [item["ai_likelihood"] for item in frame_scores]
+            mean_score = round(float(np.mean(probs)), 4)
+            max_score = round(float(np.max(probs)), 4)
 
-    return JSONResponse(
-        content={
-            "filename": file.filename,
-            "ai_likelihood": mean_score,
-            "max_frame_ai_likelihood": max_score,
-            "label": "likely_synthetic" if mean_score >= 0.5 else "likely_authentic",
-            "method": method,
-            "device": _device,
-            **meta,
-            "frames": frame_scores,
-        }
-    )
+            return JSONResponse(
+                content={
+                    "filename": file.filename,
+                    "ai_likelihood": mean_score,
+                    "max_frame_ai_likelihood": max_score,
+                    "label": "likely_synthetic" if mean_score >= 0.5 else "likely_authentic",
+                    "method": method,
+                    **meta,
+                    "frames": frame_scores,
+                }
+            )
 
 
 @app.post("/process")
