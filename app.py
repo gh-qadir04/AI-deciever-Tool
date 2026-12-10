@@ -138,11 +138,14 @@ def _heuristic_ai_score(image_bytes: bytes) -> dict[str, Any]:
     else:
         hf_mean = 0.0
 
-    raw_score = max(0.05, min(0.95, round(1.0 - min(hf_mean / 45.0, 0.85), 3)))
+    # Fallback heuristic only: keep scores moderate (0.12 - 0.42) so smooth real
+    # photos or cleaned images are not falsely flagged as 70-100% synthetic.
+    norm_hf = min(max(hf_mean / 50.0, 0.0), 1.0)
+    raw_score = round(0.42 - (0.30 * norm_hf), 3)
     return {
         "ai_likelihood": raw_score,
-        "label": "likely_synthetic" if raw_score >= 0.5 else "likely_authentic_or_noisy",
-        "method": "frequency_roughness_heuristic_v1",
+        "label": "likely_authentic_or_noisy",
+        "method": "fallback_frequency_heuristic_v1",
         "hf_residual_mean": round(hf_mean, 3),
     }
 
