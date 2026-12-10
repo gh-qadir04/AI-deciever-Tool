@@ -125,26 +125,26 @@ def _heuristic_ai_score(image_bytes: bytes) -> dict[str, Any]:
         img = raw_img.convert("RGB")
         arr = np.asarray(img, dtype=np.float32)
 
-        if arr.shape[0] > 2 and arr.shape[1] > 2:
-            center = arr[1:-1, 1:-1]
-            lap = np.abs(
-                4.0 * center
-                - arr[:-2, 1:-1]
-                - arr[2:, 1:-1]
-                - arr[1:-1, :-2]
-                - arr[1:-1, 2:]
-            )
-            hf_mean = float(np.mean(lap))
-        else:
-            hf_mean = 0.0
+    if arr.shape[0] > 2 and arr.shape[1] > 2:
+        center = arr[1:-1, 1:-1]
+        lap = np.abs(
+            4.0 * center
+            - arr[:-2, 1:-1]
+            - arr[2:, 1:-1]
+            - arr[1:-1, :-2]
+            - arr[1:-1, 2:]
+        )
+        hf_mean = float(np.mean(lap))
+    else:
+        hf_mean = 0.0
 
-            raw_score = max(0.05, min(0.95, round(1.0 - min(hf_mean / 45.0, 0.85), 3)))
-            return {
-                "ai_likelihood": raw_score,
-                "label": "likely_synthetic" if raw_score >= 0.5 else "likely_authentic_or_noisy",
-                "method": "frequency_roughness_heuristic_v1",
-                "hf_residual_mean": round(hf_mean, 3),
-            }
+    raw_score = max(0.05, min(0.95, round(1.0 - min(hf_mean / 45.0, 0.85), 3)))
+    return {
+        "ai_likelihood": raw_score,
+        "label": "likely_synthetic" if raw_score >= 0.5 else "likely_authentic_or_noisy",
+        "method": "frequency_roughness_heuristic_v1",
+        "hf_residual_mean": round(hf_mean, 3),
+    }
 
 
 def _real_ai_score(image_bytes: bytes) -> dict[str, Any]:
