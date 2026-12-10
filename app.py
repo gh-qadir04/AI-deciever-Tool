@@ -307,14 +307,10 @@ def _clean_image(
         down = work.resize((sw, sh), Image.Resampling.BICUBIC)
         work = down.resize((w, h), Image.Resampling.BICUBIC)
 
-        arr = np.asarray(work, dtype=np.float32)
-        rng = np.random.default_rng()
-        sigma = 1.8 * clamped_strength
-        gamma = 1.0 + 0.015 * clamped_strength
-        noise = rng.normal(loc=0.0, scale=sigma, size=arr.shape).astype(np.float32)
-        perturbed = np.clip(arr + noise, 0.0, 255.0) / 255.0
-        perturbed = np.clip((perturbed ** gamma) * 255.0, 0.0, 255.0).astype(np.uint8)
-        work = Image.fromarray(perturbed, mode="RGB")
+        # Transparent processing only: no hidden noise / gamma perturbation.
+        # Resize / re-encode and visible filters are logged by the caller.
+        # If strength > 0, keep the downscale/upscale as a visible quality step only.
+        pass
 
     fmt = (output_format or "JPEG").strip().upper()
     if fmt == "JPG":
