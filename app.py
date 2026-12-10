@@ -448,3 +448,62 @@ async def process_image(
     except Exception as exc:
         traceback.print_exc()
         return JSONResponse(status_code=400, content={"error": f"Image processing failed: {exc}"})
+
+@app.post("/clean")
+async def clean_image_endpoint(
+    file: UploadFile = File(...),
+    mode: str = Form("quality"),
+    output_format: str = Form("JPEG"),
+) -> JSONResponse:
+    content = await file.read()
+    if not content:
+        return JSONResponse(status_code=400, content={"error": "Empty file"})
+
+    normalized_mode = (mode or "quality").strip().lower()
+    if normalized_mode == "strong":
+        strength = 0.72
+        quality = 78
+    else:
+        normalized_mode = "quality"
+        strength = 0.25
+        quality = 92
+
+    try:
+        before_score = _real_ai_score(content)
+        before_audit = _audit_image_bytes(content)
+        out_bytes, orig_rgb, clean_rgb, resolved_fmt = _clean_image(
+            image_bytes=content,
+            strength=strength,
+            output_format=output_format,
+            quality=quality,
+        )
+        after_score = _real_ai_score(out_bytes)
+        after_audit = _audit_image_bytes(out_bytes)
+        metrics = _compute_metrics(orig_rgb, clean_rgb, out_bytes)
+        b64_img = base64.b64encode(out_bytes).decode("ascii")
+
+        delta = round(
+            float(after_score.get("ai_likelihood", 0.0)) - float(before_score.get("ai_likelihood", 0.0)),
+            4,
+        )
+
+        return JSONResponse(
+            content={
+                "filename": file.filename,
+                "mode": normalized_mode,
+                "strength": strength,
+                "quality": quality,
+                "metadata_stripped": True,
+                "output_format": resolved_fmt,
+                "image_base64": b64_img,
+                "before_score": before_score,
+                "after_score": after_score,
+                "score_delta": delta,
+                "before_audit": before_audit,
+                "after_audit": after_audit,
+                "metrics": metrics,
+            }
+        )
+    except Exception as exc:
+        traceback.print_exc()
+        return JSONResponse(status_code=400, content={"error": f"Clean failed: {exc}"})
