@@ -242,28 +242,28 @@ def _compute_metrics(orig_rgb: Image.Image, clean_rgb: Image.Image, out_bytes: b
         clean_resized = clean_rgb.convert("RGB").resize(orig_rgb.size, Image.Resampling.BILINEAR)
         b = np.asarray(clean_resized, dtype=np.float32)
 
-        mse = float(np.mean((a - b) ** 2))
-        if mse == 0.0:
-            psnr_val = 99.99
-            ssim_val = 1.0
-        else:
-            psnr_val = float(10.0 * np.log10((255.0 * 255.0) / mse))
-            mu_x = float(np.mean(a))
-            mu_y = float(np.mean(b))
-            var_x = float(np.var(a))
-            var_y = float(np.var(b))
-            cov_xy = float(np.mean((a - mu_x) * (b - mu_y)))
-            c1 = (0.01 * 255.0) ** 2
-            c2 = (0.03 * 255.0) ** 2
-            numerator = (2.0 * mu_x * mu_y + c1) * (2.0 * cov_xy + c2)
-            denominator = (mu_x**2 + mu_y**2 + c1) * (var_x + var_y + c2)
-            ssim_val = max(0.0, min(1.0, numerator / denominator)) if denominator > 0 else 0.0
+    mse = float(np.mean((a - b) ** 2))
+    if mse == 0.0:
+        psnr_val = 99.99
+        ssim_val = 1.0
+    else:
+        psnr_val = float(10.0 * np.log10((255.0 * 255.0) / mse))
+        mu_x = float(np.mean(a))
+        mu_y = float(np.mean(b))
+        var_x = float(np.var(a))
+        var_y = float(np.var(b))
+        cov_xy = float(np.mean((a - mu_x) * (b - mu_y)))
+        c1 = (0.01 * 255.0) ** 2
+        c2 = (0.03 * 255.0) ** 2
+        numerator = (2.0 * mu_x * mu_y + c1) * (2.0 * cov_xy + c2)
+        denominator = (mu_x**2 + mu_y**2 + c1) * (var_x + var_y + c2)
+        ssim_val = max(0.0, min(1.0, numerator / denominator)) if denominator > 0 else 0.0
 
-            return {
-                "psnr_db": round(psnr_val, 2) if np.isfinite(psnr_val) else 99.99,
-                "ssim": round(ssim_val, 4),
-                "output_size_kb": round(len(out_bytes) / 1024.0, 2),
-            }
+    return {
+        "psnr_db": round(psnr_val, 2) if np.isfinite(psnr_val) else 99.99,
+        "ssim": round(ssim_val, 4),
+        "output_size_kb": round(len(out_bytes) / 1024.0, 2),
+    }
 
 
 def _clean_image(
