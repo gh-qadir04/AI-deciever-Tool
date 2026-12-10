@@ -152,36 +152,46 @@ def _real_ai_score(image_bytes: bytes) -> dict[str, Any]:
     if HF_TOKEN:
         headers["Authorization"] = f"Bearer {HF_TOKEN}"
 
-        try:
-            resp = httpx.post(HF_API_URL, headers=headers, content=image_bytes, timeout=25.0)
-            if resp.status_code == 200:
-                preds = resp.json()
-                if isinstance(preds, list) and preds:
-                    candidates = preds[0] if isinstance(preds[0], list) else preds
-                    ai_prob: float | None = None
-                    for item in candidates:
-                        if not isinstance(item, dict):
-                            continue
-                        lbl = str(item.get("label", "")).lower()
-                        score_val = float(item.get("score", 0.0))
-                        if any(k in lbl for k in ("ai", "fake", "synthetic", "generated", "artificial")):
-                            ai_prob = score_val
-                            break
-                        if ai_prob is None and len(candidates) >= 2 and isinstance(candidates[1], dict):
-                            ai_prob = float(candidates[1].get("score", 0.0))
-                            if ai_prob is not None:
-                                ai_score = round(max(0.0, min(1.0, ai_prob)), 4)
-                                return {
-                                    "ai_likelihood": ai_score,
-                                    "label": "likely_synthetic" if ai_score >= 0.5 else "likely_authentic",
-                                    "method": f"hf_inference:{DETECTOR_MODEL_ID}",
-                                }
-        except Exception:
-            pass
+    try:
+        resp = httpx.post(HF_API_URL, headers=headers, content=image_bytes, timeout=25.0)
+        if resp.status_code == 200:
+            preds = resp.json()
+            if isinstance(preds, list) and preds:
+                candidates = preds[0] if isinstance(preds[0], list) else preds
+                ai_prob: float | None = None
+                human_prob: float | None = None
+                for item in candidates:
+                    if not isinstance(item, dict):
+                        continue
+                    lbl = str(item.get("label", "")).lower().strip()
+                    score_val = float(item.get("score", 0.0))
+                    if any(k in lbl for k in ("ai", "fake", "synthetic", "generated", "artificial")):
+                        ai_prob = score_val
+                    elif any(k in lbl for k in ("human", "real", "authentic", "natural")):
+                        human_prob = score_val
 
-        fallback = _heuristic_ai_score(image_bytes)
-        fallback["method"] = "fallback_frequency_heuristic_v1"
-        return fallback
+                if ai_prob is None and human_prob is not None:
+                    ai_prob = 1.0 - human_prob
+                elif ai_prob is None and len(candidates) >= 2 and isinstance(candidates[1], dict):
+                    ai_prob = float(candidates[1].get("score", 0.0))
+
+                if ai_prob is not None:
+                    ai_score = round(max(0.0, min(1.0, ai_prob)), 4)
+                    return {
+                        "ai_likelihood": ai_score,
+                        "label": "likely_synthetic" if ai_score >= 0.5 else "likely_authentic",
+                        "method": f"hf_inference:{DETECTOR_MODEL_ID}",
+                    }
+    except Exception:
+        pass
+
+    fallback = _heuristic_ai_score(image_bytes) or {
+        "ai_likelihood": 0.15,
+        "label": "likely_authentic_or_noisy",
+        "hf_residual_mean": 0.0,
+    }
+    fallback["method"] = "fallback_frequency_heuristic_v1"
+    return fallback
 
 
 def _sample_video_frames(video_bytes: bytes, max_frames: int = 8) -> tuple[list[bytes], dict[str, Any]]:
